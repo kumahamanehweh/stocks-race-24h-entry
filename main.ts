@@ -368,6 +368,7 @@ const peak: number[] = [0, 0, 0, 0];
 const entryBar: number[] = [-1, -1, -1, -1];
 const lastExit: number[] = [-1, -1, -1, -1];
 const prevQty: bigint[] = [0n, 0n, 0n, 0n];
+const pendingEntry: number[] = [-1, -1, -1, -1];
 let trades = 0;
 let devMode = false;
 let seenFirst = false;
@@ -432,11 +433,18 @@ rl.on("line", (ln: string) => {
       const posQty = pos ? pos.qty : "0";
       const hist = closes[si];
       const close = hist.length ? hist[hist.length - 1] : 0;
-      // Entry/exit transitions (a position appears in the account the bar
-      // after its fill, so entryBar is the fill bar, one after the sim's).
-      if (prevQty[si] === 0n && qty > 0n) { entryBar[si] = seq; peak[si] = close; }
+      // Entry/exit transitions. A position appears in the account the bar
+      // after its fill; the decision bar is remembered from when the buy
+      // was sent (pendingEntry), so entryBar/peak match the tuned sim.
+      if (pendingEntry[si] >= 0 && qty === 0n && seq > pendingEntry[si]) pendingEntry[si] = -1;
+      if (prevQty[si] === 0n && qty > 0n) {
+        entryBar[si] = pendingEntry[si] >= 0 ? pendingEntry[si] : seq;
+        pendingEntry[si] = -1;
+        peak[si] = 0;
+        for (let k = entryBar[si]; k < hist.length; k++) if (hist[k] > peak[si]) peak[si] = hist[k];
+      }
       if (qty > 0n && close > peak[si]) peak[si] = close;
-      if (prevQty[si] > 0n && qty === 0n) { entryBar[si] = -1; peak[si] = 0; }
+      if (prevQty[si] > 0n && qty === 0n) { entryBar[si] = -1; peak[si] = 0; pendingEntry[si] = -1; }
       prevQty[si] = qty;
       if (qty > 0n) {
         const ap = avgPrice(pos);
@@ -478,6 +486,7 @@ rl.on("line", (ln: string) => {
       if (n > wRoom) n = wRoom;
       if (n < MIN_NOTIONAL) continue;
       orders.push({ side: "buy", client_id: "L" + seq + "B" + si, symbol: sym, notional_quote_units: String(n), max_slippage_bps: MAXSLIP });
+      if (qty === 0n && pendingEntry[si] < 0) pendingEntry[si] = seq;
     }
   }
   process.stdout.write(JSON.stringify({ type: "reply", seq, orders }) + "\n");
